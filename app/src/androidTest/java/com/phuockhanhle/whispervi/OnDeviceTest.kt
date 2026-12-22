@@ -54,7 +54,7 @@ class OnDeviceTest {
         shell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         val before = sessions(context).list().size
         openApp()
-        instrumentation.runOnMainSync { WorkService.start(context, Request.Listen(Language.ENGLISH, keepAudio = true)) }
+        startWork(Request.Listen(Language.ENGLISH, keepAudio = true))
         waitFor("listening", 90_000) { WorkService.state.value.phase == Phase.RUNNING }
         shell("input keyevent KEYCODE_HOME")
         shell("input keyevent KEYCODE_SLEEP")
@@ -77,9 +77,7 @@ class OnDeviceTest {
         for (name in listOf("fr.mp3", "fr.mp4")) {
             val file = File(context.cacheDir, name)
             instrumentation.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
-            instrumentation.runOnMainSync {
-                WorkService.start(context, Request.Import(Language.FRENCH, Uri.fromFile(file), name))
-            }
+            startWork(Request.Import(Language.FRENCH, Uri.fromFile(file), name))
             waitFor("imported", 180_000) { !WorkService.state.value.active }
             assertNull(WorkService.state.value.error)
             val saved = sessions(context).list().first()
@@ -94,9 +92,7 @@ class OnDeviceTest {
     fun damagedFileGivesAnErrorInsteadOfCrashing() {
         openApp()
         val file = File(context.cacheDir, "bad.mp3").apply { writeBytes(ByteArray(5000) { it.toByte() }) }
-        instrumentation.runOnMainSync {
-            WorkService.start(context, Request.Import(Language.FRENCH, Uri.fromFile(file), "bad.mp3"))
-        }
+        startWork(Request.Import(Language.FRENCH, Uri.fromFile(file), "bad.mp3"))
         waitFor("finished", 90_000) { !WorkService.state.value.active }
         assertTrue(WorkService.state.value.error!!.startsWith("This file could not"))
         assertTrue(sessions(context).list().none { it.title == "bad.mp3" })
@@ -105,12 +101,19 @@ class OnDeviceTest {
     @Test
     fun selfTestWritesAReport() {
         openApp()
-        instrumentation.runOnMainSync { WorkService.start(context, Request.SelfTest(60_000)) }
+        startWork(Request.SelfTest(60_000))
         waitFor("finished", 240_000) { !WorkService.state.value.active }
         val report = reportFile(context).readText()
         report.lines().forEach { Log.i(TAG, "REPORT $it") }
         assertTrue("Length: 0:01:00" in report)
         assertTrue("English: " in report && "French: " in report)
+    }
+
+    /** Returns once Android has really started the service. */
+    private fun startWork(request: Request) {
+        waitFor("idle", 30_000) { !WorkService.state.value.active }
+        instrumentation.runOnMainSync { WorkService.start(context, request) }
+        waitFor("started", 10_000) { WorkService.state.value.request == request }
     }
 
     private fun openApp() {
