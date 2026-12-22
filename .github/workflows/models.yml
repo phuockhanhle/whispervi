@@ -1,10 +1,10 @@
 name: Publish models
 
 # Converts the translator, tests it, and publishes every model file the app downloads.
+# The app checks each file's hash, so published files must never change. To publish new
+# ones, raise TAG, run this, then copy its manifest to core/src/main/resources/models.tsv.
 on:
   workflow_dispatch:
-  push:
-    paths: [tools/export_translator.py, tools/check_*.txt, .github/workflows/models.yml]
 
 permissions:
   contents: write
@@ -89,5 +89,4 @@ jobs:
           | nllb | [Meta NLLB-200 distilled 600M](https://huggingface.co/facebook/nllb-200-distilled-600M), converted to INT8 ONNX by this project | **CC-BY-NC-4.0, non-commercial use only** |
           | vad | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
           N
-          gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --title "Models v1" --notes-file notes.md --target $GITHUB_SHA
-          gh release upload $TAG assets/* models.tsv --clobber
+          gh release create $TAG --prerelease --title "Models v1" --notes-file notes.md --target $GITHUB_SHA assets/* models.tsv

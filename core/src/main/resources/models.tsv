@@ -1,1 +1,11 @@
 # path	url	bytes	sha256
+nllb/config.json	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/nllb-config.json	134	f5c443db02ade5f6c2be0d3d58cdf6792b4e1aedc2ad65132ef38472d344864a
+nllb/decoder.int8.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/nllb-decoder.int8.onnx	233118420	1e13ade6aeafc915901dec445d038c7ab41758a6d2b5d5904bf2806c22cdf717
+nllb/encoder.int8.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/nllb-encoder.int8.onnx	313083544	7709bb7bd80bac8e779e1be1555a337e90dd5fd3335543893ca3d14cc5ec7140
+nllb/source.tsv	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/nllb-source.tsv	2303122	28422322694c5b220d60eece65aed4ce121b1e3e91fb3c8a394b614fbf35c909
+nllb/target.txt	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/nllb-target.txt	187373	48bd388b6a6b9dfa6c3f202ff331a1202e54587c80bf136385c87783fbf35074
+parakeet/decoder.int8.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/parakeet-decoder.int8.onnx	11845274	0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5
+parakeet/encoder.int8.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/parakeet-encoder.int8.onnx	653312901	269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8
+parakeet/joiner.int8.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/parakeet-joiner.int8.onnx	6355277	cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98
+parakeet/tokens.txt	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/parakeet-tokens.txt	93939	d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d
+vad/silero_vad.onnx	https://github.com/phuockhanhle/whispervi/releases/download/models-v1/vad-silero_vad.onnx	643854	9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6

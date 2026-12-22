@@ -31,7 +31,7 @@ object Tuning {
     /** Long speech is cut here, otherwise the translation would never arrive. */
     const val MAX_SPEECH_S = 10f
     const val VAD_WINDOW = 512
-    const val ASR_THREADS = 4
-    const val TRANSLATION_THREADS = 4
+    /** Four of the S25's eight cores. More would slow down the rest of the phone. */
+    val THREADS = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
     const val BEAMS = 4
 }

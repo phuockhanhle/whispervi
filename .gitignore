@@ -13,3 +13,7 @@ captures/
 *.onnx
 *.gguf
 .DS_Store
+__pycache__/
+# Test speech added by CI
+app/src/androidTest/assets/
+result.txt

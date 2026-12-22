@@ -31,6 +31,12 @@ class Pipeline(
     private val onEvent: (PipelineEvent) -> Unit,
 ) {
     class Engines(val detector: SpeechDetector, val transcriber: Transcriber, val translator: Translator) : AutoCloseable {
+        /** The first run of a model is slow. Doing it while loading keeps it out of the first sentence. */
+        fun warmUp() = apply {
+            transcriber.transcribe(FloatArray(SAMPLE_RATE))
+            translator.translate("OK.")
+        }
+
         override fun close() {
             detector.close()
             transcriber.close()

@@ -63,7 +63,7 @@ class ParakeetTranscriber(dir: File) : Transcriber {
                     )
                     .setTokens(File(dir, "tokens.txt").path)
                     .setModelType("nemo_transducer")
-                    .setNumThreads(Tuning.ASR_THREADS)
+                    .setNumThreads(Tuning.THREADS)
                     .build(),
             )
             .setDecodingMethod("greedy_search")

@@ -11,7 +11,7 @@ import java.nio.LongBuffer
 class OnnxTranslator(
     dir: File,
     language: Language,
-    threads: Int = Tuning.TRANSLATION_THREADS,
+    threads: Int = Tuning.THREADS,
     private val beams: Int = Tuning.BEAMS,
 ) : Translator {
     private val config = TranslatorConfig.parse(File(dir, "config.json").readText())

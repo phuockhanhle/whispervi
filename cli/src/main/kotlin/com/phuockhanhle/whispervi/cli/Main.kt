@@ -126,7 +126,7 @@ private fun transcribe(file: File, options: Options, models: Models): Int {
                 Pipeline.Engines(
                     SileroDetector(models.vad), ParakeetTranscriber(models.speech),
                     OnnxTranslator(models.translator, options.language, beams = options.beams),
-                )
+                ).warmUp()
             } finally {
                 ready.countDown()
             }

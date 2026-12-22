@@ -58,7 +58,7 @@ class ParakeetTranscriber(dir: File) : Transcriber {
                 ),
                 tokens = File(dir, "tokens.txt").path,
                 modelType = "nemo_transducer",
-                numThreads = Tuning.ASR_THREADS,
+                numThreads = Tuning.THREADS,
             ),
         ),
     )
