@@ -23,7 +23,7 @@ val platform = run {
 
 dependencies {
     implementation(project(":core"))
-    implementation("com.microsoft.onnxruntime:onnxruntime:1.20.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.28.0")
     implementation("k2fsa:sherpa-onnx-jvm:2.0.4@jar")
     runtimeOnly("k2fsa:sherpa-onnx-native-lib-$platform:2.0.4@jar")
 }
