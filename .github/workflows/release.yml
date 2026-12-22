@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v0.2.0 to publish an APK.
+# Push a tag such as v0.2.0, or publish a release with a new tag on GitHub, to get an APK.
 #
 # To make updates install over each other, add two repository secrets:
 #   KEYSTORE_BASE64    base64 of a keystore whose key alias is "whispervi"
@@ -39,5 +39,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "whispervi-$GITHUB_REF_NAME.apk" \
-            --title "WhisperVi $GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          apk="whispervi-$GITHUB_REF_NAME.apk"
+          # The release already exists when the tag was made on GitHub's release page.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$apk"
+            gh release edit "$GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" --title "WhisperVi $GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          fi

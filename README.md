@@ -34,6 +34,8 @@ Parakeet had a word error rate of 5.7% in English and 6.1% in French. See the [f
 
 Download the APK from [Releases](https://github.com/phuockhanhle/whispervi/releases) on an Android 11+ phone and open it. Start the model download on Wi-Fi.
 
+Development builds are in the [Build workflow](https://github.com/phuockhanhle/whispervi/actions/workflows/build.yml): open the latest run and download `whispervi-debug-apk`.
+
 ## Try it on your computer
 
 The CLI runs the same pipeline as the app. It needs Java 17+, and [ffmpeg](https://ffmpeg.org) for anything other than 16 kHz mono WAV.
