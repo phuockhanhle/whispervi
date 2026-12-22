@@ -20,14 +20,15 @@ class TextTest {
     }
 
     @Test
-    fun unigramPicksTheBestScoringSplit() {
-        val vocab = folder.newFile().apply {
-            writeText("0\t\t<unk>\n1\t-1.0\t▁ab\n2\t-5.0\t▁a\n3\t-5.0\tb\n4\t-2.0\tc\n")
+    fun joinsTheBestScoringPiecesFirst() {
+        val source = folder.newFile().apply {
+            writeText("\t\n-9\t▁\n-9\ta\n-9\tb\n-9\tc\n-1\tab\n-2\t▁a\n-3\t▁ab\n")
         }
-        val t = Tokenizer(vocab, Tokenizer.Algorithm.UNIGRAM, 0)
-        assertEquals(listOf(1, 4), t.encode("  abc "))
-        assertEquals(listOf(1, 0, 4), t.encode("ab😀😀c"))
-        assertEquals("ab c", t.decode(listOf(1)) + " " + t.decode(listOf(4)))
+        val target = folder.newFile().apply { writeText("\n▁xin\n▁ch\nào\n") }
+        val t = Tokenizer(source, target, 0)
+        assertEquals(listOf(7, 4), t.encode("  abc "))
+        assertEquals(listOf(7, 0, 4), t.encode("ab😀😀c"))
+        assertEquals("xin chào", t.decode(listOf(1, 2, 3)))
     }
 
     @Test

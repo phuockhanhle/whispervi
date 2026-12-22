@@ -30,13 +30,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: |
           pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.46.3 sentencepiece sacrebleu onnx==1.17.0 onnxruntime==1.20.1 "numpy<2.3"
+          pip install transformers==4.46.3 sentencepiece sacrebleu pyarrow onnx==1.17.0 onnxruntime==1.20.1 "numpy<2.3"
       - name: Export and compare with the original
         run: |
-          for l in en:eng_Latn fr:fra_Latn; do
-            python tools/export_translator.py facebook/nllb-200-distilled-600M parity/${l%%:*} --source ${l##*:} --check tools/check_${l%%:*}.txt
-            echo ${l%%:*} > parity/${l%%:*}/language.txt
-          done
+          python tools/export_translator.py parity
+          ls -l parity
           PARITY_DIR=$PWD/parity ./gradlew -PcliOnly :core:test --tests '*ParityTest' -i
       - name: Collect files
         run: |
@@ -46,21 +44,22 @@ jobs:
           curl -sSfL $base/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
           mv sherpa-onnx-nemo-*/{encoder,decoder,joiner}.int8.onnx sherpa-onnx-nemo-*/tokens.txt store/parakeet/
           mv sherpa-onnx-nemo-*/test_wavs .
-          mv parity/en/{encoder.int8.onnx,decoder.int8.onnx,vocab.tsv,config.json} store/nllb/
+          mv parity/{encoder.int8.onnx,decoder.int8.onnx,source.tsv,target.txt,config.json} store/nllb/
           printf '# path\turl\tbytes\tsha256\n' > models.tsv
           (cd store && find . -type f | sort) | while read -r f; do
             f=${f#./}; name=${f//\//-}
             ln "store/$f" "assets/$name"
             printf '%s\t%s\t%s\t%s\n' "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" "$(stat -c %s "store/$f")" "$(sha256sum "store/$f" | cut -d' ' -f1)" >> models.tsv
           done
-          echo MANIFEST-BEGIN; cat models.tsv; echo MANIFEST-END
+          echo MANIFEST-BEGIN; tr '\t' ' ' < models.tsv; echo MANIFEST-END
           cp models.tsv core/src/main/resources/models.tsv
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg time
       - name: Try the CLI
         run: |
+          lscpu | grep 'Model name'
           for l in en fr; do
             ./whispervi test_wavs/$l.wav --lang $l --models store
-            /usr/bin/time -v ./whispervi test_wavs/$l.wav --lang $l --models store --realtime 2>&1 | grep -E 'Latency|Maximum resident|Recognition|Error'
+            /usr/bin/time -v ./whispervi test_wavs/$l.wav --lang $l --models store --realtime 2>&1 | grep -E 'Latency|Maximum resident|Recognition|Error' | tr -d '\t'
           done
       - name: Score the shipped translator
         run: |
@@ -71,10 +70,13 @@ jobs:
           data = json.load(open("comparison.json"))
           for lang, d in data.items():
               open("in.txt", "w").write("\n".join(i["asr"] for i in d["items"]))
-              t = time.time()
-              out = subprocess.run(["./whispervi", "--lines", "in.txt", "--lang", lang, "--models", "store"], capture_output=True, text=True, check=True).stdout.splitlines()
               refs = [[i["reference"] for i in d["items"]]]
-              print("SHIPPED", lang, len(out), "chrF", sacrebleu.corpus_chrf(out, refs).score, "BLEU", sacrebleu.corpus_bleu(out, refs, lowercase=True).score, "s/sentence", (time.time() - t) / len(out))
+              for beams in "124":
+                  t = time.time()
+                  out = subprocess.run(["./whispervi", "--lines", "in.txt", "--lang", lang, "--models", "store", "--beams", beams],
+                                       capture_output=True, text=True, check=True).stdout.splitlines()
+                  print(f"SHIPPED {lang} beams={beams} n={len(out)} chrF={sacrebleu.corpus_chrf(out, refs).score:.1f}",
+                        f"BLEU={sacrebleu.corpus_bleu(out, refs, lowercase=True).score:.1f} s={(time.time() - t) / len(out):.2f}")
           P
       - name: Publish
         run: |

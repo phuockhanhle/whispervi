@@ -15,8 +15,8 @@ class OnnxTranslator(
     private val beams: Int = Tuning.BEAMS,
 ) : Translator {
     private val config = TranslatorConfig.parse(File(dir, "config.json").readText())
-    private val prefix = config.sources[language]?.let { listOf(it) } ?: config.prefix
-    private val tokenizer = Tokenizer(File(dir, "vocab.tsv"), config.algorithm, config.unk)
+    private val sourceLanguage = config.sources.getValue(language)
+    private val tokenizer = Tokenizer(File(dir, "source.tsv"), File(dir, "target.txt"), config.unk)
     private val env = OrtEnvironment.getEnvironment()
     private val encoder: OrtSession
     private val decoder: OrtSession
@@ -36,11 +36,11 @@ class OnnxTranslator(
     override fun translate(text: String): String =
         splitSentences(text).joinToString(" ") { sentence(it) }.trim()
 
-    fun encode(text: String): List<Int> = prefix + tokenizer.encode(text) + config.eos
+    fun encode(text: String): List<Int> = listOf(sourceLanguage) + tokenizer.encode(text) + config.sourceEos
 
     private fun sentence(text: String): String {
-        val source = encode(text).let { if (it.size <= MAX_SOURCE) it else it.take(MAX_SOURCE - 1) + config.eos }
-        if (source.size <= prefix.size + 1) return ""
+        val source = encode(text).let { if (it.size <= MAX_SOURCE) it else it.take(MAX_SOURCE - 1) + config.sourceEos }
+        if (source.size <= 2) return ""
         longs(source.map { it.toLong() }, 1, source.size.toLong()).use { input ->
             encoder.run(mapOf("input_ids" to input)).use { cross ->
                 val fixed = names.associate { "cross_$it" to cross.get("cross_$it").get() as OnnxTensor }
@@ -54,23 +54,21 @@ class OnnxTranslator(
     private fun search(cross: Map<String, OnnxTensor>, limit: Int): List<Int> {
         var past: OrtSession.Result? = null
         try {
-            // Every start token but the last only fills the cache.
-            config.start.dropLast(1).forEachIndexed { position, token ->
-                past = step(cross, past, listOf(token), position, listOf(0))
-            }
-            var running = listOf(Beam(listOf(config.start.last()), 0f))
+            // NLLB starts from the end mark, then is told which language to write.
+            past = step(cross, null, listOf(config.targetEos), 0, listOf(0))
+            var running = listOf(Beam(listOf(config.targetStart), 0f))
             var parents = listOf(0)
             var finished: Beam? = null
             var finishedCount = 0
             for (n in 0 until limit) {
-                val result = step(cross, past, running.map { it.tokens.last() }, config.start.size - 1 + n, parents)
+                val result = step(cross, past, running.map { it.tokens.last() }, n + 1, parents)
                 past = result
-                val scores = (result.get("logprobs").get() as OnnxTensor).floatBuffer
-                val vocab = scores.remaining() / running.size
+                val scores = (result.get("best").get() as OnnxTensor).floatBuffer
+                val tokens = (result.get("tokens").get() as OnnxTensor).longBuffer
                 val next = ArrayList<Beam>()
                 val nextParents = ArrayList<Int>()
-                for ((parent, token, score) in best(running, scores, vocab)) {
-                    if (token == config.eos) {
+                for ((parent, token, score) in rank(running, scores, tokens)) {
+                    if (token == config.targetEos) {
                         // Length-normalised, or short outputs would always win.
                         val normalised = score / (n + 1)
                         finishedCount++
@@ -95,22 +93,12 @@ class OnnxTranslator(
 
     private data class Candidate(val parent: Int, val token: Int, val score: Float)
 
-    /** The 2 x beams best continuations, so enough remain if some of them end. */
-    private fun best(running: List<Beam>, scores: FloatBuffer, vocab: Int): List<Candidate> {
-        val size = beams * 2
-        val top = ArrayList<Candidate>(size + 1)
-        for (b in running.indices) {
-            for (t in 0 until vocab) {
-                if (t == config.pad) continue
-                val score = running[b].score + scores.get(b * vocab + t)
-                if (top.size == size && score <= top.last().score) continue
-                var at = top.size
-                while (at > 0 && top[at - 1].score < score) at--
-                top.add(at, Candidate(b, t, score))
-                if (top.size > size) top.removeAt(size)
-            }
-        }
-        return top
+    /** The model already returns the best few tokens per beam. This merges the beams. */
+    private fun rank(running: List<Beam>, scores: FloatBuffer, tokens: LongBuffer): List<Candidate> {
+        val each = scores.remaining() / running.size
+        return List(scores.remaining()) { i ->
+            Candidate(i / each, tokens.get(i).toInt(), running[i / each].score + scores.get(i))
+        }.sortedByDescending { it.score }
     }
 
     /** Runs one step and frees the previous cache. */
@@ -154,24 +142,19 @@ class OnnxTranslator(
     }
 }
 
-class TranslatorConfig(
-    val layers: Int, val heads: Int, val headDim: Int, val algorithm: Tokenizer.Algorithm,
-    val unk: Int, val eos: Int, val pad: Int, val prefix: List<Int>, val start: List<Int>,
-    /** Multilingual models need to be told the source language. */
-    val sources: Map<Language, Int>,
+private class TranslatorConfig(
+    val layers: Int, val heads: Int, val headDim: Int, val unk: Int,
+    val sourceEos: Int, val targetEos: Int, val targetStart: Int, val sources: Map<Language, Int>,
 ) {
     companion object {
         /** The file is flat and written by our own exporter, so a JSON library is not needed. */
         fun parse(json: String): TranslatorConfig {
-            fun find(key: String) = Regex("\"$key\"\\s*:\\s*(\\[[^]]*]|\"[^\"]*\"|-?\\d+)").find(json)?.groupValues?.get(1)
-            fun raw(key: String) = find(key) ?: error("Translator config has no $key")
-            fun int(key: String) = raw(key).toInt()
-            fun list(key: String) = Regex("\\d+").findAll(raw(key)).map { it.value.toInt() }.toList()
+            fun int(key: String) = Regex("\"$key\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toInt()
+                ?: error("Translator config has no $key")
             return TranslatorConfig(
-                int("layers"), int("heads"), int("headDim"),
-                if (raw("algorithm") == "\"bpe\"") Tokenizer.Algorithm.BPE else Tokenizer.Algorithm.UNIGRAM,
-                int("unk"), int("eos"), int("pad"), list("prefix"), list("start"),
-                Language.entries.mapNotNull { l -> find("source_${l.code}")?.let { l to it.toInt() } }.toMap(),
+                int("layers"), int("heads"), int("headDim"), int("unk"),
+                int("sourceEos"), int("targetEos"), int("targetStart"),
+                Language.entries.associateWith { int("source_${it.code}") },
             )
         }
     }

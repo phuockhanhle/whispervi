@@ -8,6 +8,7 @@ import com.phuockhanhle.whispervi.core.PipelineEvent
 import com.phuockhanhle.whispervi.core.SAMPLE_RATE
 import com.phuockhanhle.whispervi.core.Session
 import com.phuockhanhle.whispervi.core.TranscriptLine
+import com.phuockhanhle.whispervi.core.Tuning
 import com.phuockhanhle.whispervi.core.clock
 import java.io.File
 import java.io.PrintStream
@@ -15,7 +16,7 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.system.exitProcess
 
-private const val HELP = """Usage: ./whispervi AUDIO_FILE --lang en|fr [options]
+private val HELP = """Usage: ./whispervi AUDIO_FILE --lang en|fr [options]
        ./whispervi --text "Bonjour." --lang fr
 
 Transcribes a recording and translates it into Vietnamese on this computer.
@@ -25,13 +26,14 @@ Transcribes a recording and translates it into Vietnamese on this computer.
   --lines FILE    Translate each line of a text file
   --out FILE      Also save the result as text
   --realtime      Play the file at normal speed, to measure live latency
+  --beams N       Translation search width, 1 to 4 (default: ${Tuning.BEAMS})
   --models DIR    Model folder (default: ~/.cache/whispervi)
 
 The first run downloads the models. Later runs work offline."""
 
 private class Options(
     val file: File?, val text: List<String>?, val language: Language,
-    val out: File?, val realtime: Boolean, val models: File,
+    val out: File?, val realtime: Boolean, val models: File, val beams: Int,
 )
 
 private fun parse(args: Array<String>): Options {
@@ -40,6 +42,7 @@ private fun parse(args: Array<String>): Options {
     var language: Language? = null
     var out: File? = null
     var realtime = false
+    var beams = Tuning.BEAMS
     var models = File(System.getProperty("user.home"), ".cache/whispervi")
     val rest = args.toMutableList()
     fun value(flag: String) = rest.removeFirstOrNull() ?: throw UsageError("$flag needs a value")
@@ -50,6 +53,7 @@ private fun parse(args: Array<String>): Options {
             "--lines" -> text = File(value(arg)).also { if (!it.isFile) throw UsageError("File not found: $it") }.readLines()
             "--out" -> out = File(value(arg))
             "--models" -> models = File(value(arg))
+            "--beams" -> beams = value(arg).toIntOrNull()?.takeIf { it in 1..4 } ?: throw UsageError("--beams must be 1 to 4")
             "--realtime" -> realtime = true
             else -> {
                 if (arg.startsWith("--")) throw UsageError("Unknown option: $arg")
@@ -60,7 +64,7 @@ private fun parse(args: Array<String>): Options {
     }
     if ((file == null) == (text == null)) throw UsageError("Give one audio file, or --text")
     if (file != null && !file.isFile) throw UsageError("File not found: $file")
-    return Options(file, text, language ?: throw UsageError("--lang en or --lang fr is required"), out, realtime, models)
+    return Options(file, text, language ?: throw UsageError("--lang en or --lang fr is required"), out, realtime, models, beams)
 }
 
 private class UsageError(message: String) : Exception(message)
@@ -100,7 +104,7 @@ private fun run(options: Options): Int {
         System.err.println()
     }
     if (options.text != null) {
-        OnnxTranslator(models.translator, options.language).use { t ->
+        OnnxTranslator(models.translator, options.language, beams = options.beams).use { t ->
             options.text.forEach { println(t.translate(it)) }
         }
         return 0
@@ -121,7 +125,7 @@ private fun transcribe(file: File, options: Options, models: Models): Int {
             try {
                 Pipeline.Engines(
                     SileroDetector(models.vad), ParakeetTranscriber(models.speech),
-                    OnnxTranslator(models.translator, options.language),
+                    OnnxTranslator(models.translator, options.language, beams = options.beams),
                 )
             } finally {
                 ready.countDown()
