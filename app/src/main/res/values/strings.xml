@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WhisperVi</string>
+    <string name="channel_name">Listening</string>
+    <string name="notification_title">WhisperVi is listening</string>
+    <string name="notification_text">Audio stays on this phone</string>
+    <string name="notification_silenced">Microphone muted by Android or another app</string>
+    <string name="stop">Stop</string>
+</resources>
