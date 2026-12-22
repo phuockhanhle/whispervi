@@ -7,27 +7,33 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.SystemClock
+import com.phuockhanhle.whispervi.core.SAMPLE_RATE
 import kotlin.concurrent.thread
 import kotlin.math.max
 
 /**
- * Reads 16 kHz mono PCM in 100 ms frames on its own thread. Nothing is stored.
- * Later steps will feed these frames to voice detection and speech recognition.
+ * Reads 16 kHz mono PCM in 100 ms frames on its own thread. [onAudio] runs on that
+ * thread and must be quick, or audio will be lost. The buffer is reused.
  */
 class MicCapture(
+    private val onAudio: (ShortArray, Int) -> Unit,
     private val onSnapshot: (CaptureSnapshot) -> Unit,
     private val onFailure: (String) -> Unit,
 ) {
     @Volatile private var running = false
     @Volatile private var muted = false
 
+    private var worker: Thread? = null
+
     fun start() {
         running = true
-        thread(name = "mic-capture") { run() }
+        worker = thread(name = "mic-capture") { run() }
     }
 
-    fun stop() {
+    /** Returns once the last audio has been delivered. */
+    fun stopAndWait() {
         running = false
+        worker?.join()
     }
 
     private fun run() {
@@ -42,6 +48,7 @@ class MicCapture(
                         val count = record.read(frame, 0, frame.size)
                         if (count <= 0) break
                         failures = 0
+                        onAudio(frame, count)
                         onSnapshot(stats.onAudio(frame, count, SystemClock.elapsedRealtime(), muted))
                     }
                 } finally {

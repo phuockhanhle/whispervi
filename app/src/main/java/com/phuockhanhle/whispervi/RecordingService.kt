@@ -14,79 +14,215 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import com.phuockhanhle.whispervi.core.Language
+import com.phuockhanhle.whispervi.core.Pipeline
+import com.phuockhanhle.whispervi.core.PipelineEvent
+import com.phuockhanhle.whispervi.core.SessionWriter
+import com.phuockhanhle.whispervi.core.TranscriptLine
+import com.phuockhanhle.whispervi.core.WavWriter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
+import kotlin.concurrent.thread
+
+enum class Phase { IDLE, LOADING, LISTENING, FINISHING }
 
 data class RecordingState(
-    val running: Boolean = false,
+    val phase: Phase = Phase.IDLE,
     val capture: CaptureSnapshot = CaptureSnapshot(),
+    val lines: List<TranscriptLine> = emptyList(),
+    val partial: String = "",
+    val latenciesMs: List<Long> = emptyList(),
+    val backlogMs: Long = 0,
+    val droppedMs: Long = 0,
+    val peakMemoryMb: Int = 0,
     val error: String? = null,
-)
+) {
+    val active get() = phase != Phase.IDLE
+}
 
-/** Keeps the microphone running while the screen is locked or another app is open. */
+/**
+ * Listens, transcribes, translates and saves while the screen is locked or another
+ * app is open. All state changes happen on the main thread.
+ */
 class RecordingService : Service() {
+    private inner class Recording(val language: Language, val keepAudio: Boolean) {
+        val writer: SessionWriter = sessions(this@RecordingService).create(language, System.currentTimeMillis())
+        val wav: WavWriter? = if (keepAudio) writer.openAudio() else null
+        @Volatile var wavFailed = false
+        lateinit var pipeline: Pipeline
+        lateinit var mic: MicCapture
+
+        fun onAudio(buffer: ShortArray, count: Int) {
+            pipeline.offer(FloatArray(count) { buffer[it] / 32768f })
+            if (wav != null && !wavFailed) {
+                try {
+                    wav.write(buffer, count)
+                } catch (_: IOException) {
+                    wavFailed = true
+                    main.post { warn("Audio could not be saved. Your storage may be full.") }
+                }
+            }
+        }
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private var capture: MicCapture? = null
+    private var recording: Recording? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var notifiedMuted = false
+    private var shownText = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> if (capture == null) begin()
-            else -> stopSelf()
+            ACTION_START -> if (recording == null) begin()
+            ACTION_STOP -> finish()
+            else -> if (recording == null) stopSelf()
         }
         // Android forbids restarting the mic from the background, so don't ask it to.
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        capture?.stop()
-        capture = null
+        // Normally finish() has already run. This covers Android ending the service early.
+        recording?.let { r ->
+            recording = null
+            thread {
+                r.mic.stopAndWait()
+                r.pipeline.cancel()
+                runCatching { r.wav?.close() }
+                runCatching { r.writer.close() }
+            }
+        }
         wakeLock?.takeIf { it.isHeld }?.release()
-        mutableState.value = mutableState.value.copy(running = false)
+        mutableState.value = mutableState.value.copy(phase = Phase.IDLE, partial = "")
         super.onDestroy()
     }
 
     private fun begin() {
         createChannel()
+        mutableState.value = RecordingState(phase = Phase.LOADING)
+        shownText = R.string.notification_loading
         try {
             startForeground(
-                NOTIFICATION_ID,
-                notification(muted = false),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                NOTIFICATION_ID, notification(shownText), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
         } catch (e: RuntimeException) {
             fail("Android refused to start background recording: ${e.message}")
             return
         }
         acquireWakeLock()
-        notifiedMuted = false
-        mutableState.value = RecordingState(running = true)
 
-        lateinit var session: MicCapture
-        session = MicCapture(
-            onSnapshot = { main.post { if (capture === session) show(it) } },
-            onFailure = { main.post { if (capture === session) fail(it) } },
+        val settings = Settings(this)
+        val current = try {
+            Recording(settings.language, settings.keepAudio)
+        } catch (e: IOException) {
+            fail("Could not create the recording: ${e.message}")
+            return
+        }
+        val models = models(this)
+        current.pipeline = Pipeline(
+            load = {
+                loadEngines(models, current.language).also {
+                    main.post { if (mutableState.value.phase == Phase.LOADING) update { copy(phase = Phase.LISTENING) } }
+                }
+            },
+            partials = true,
+        ) { event ->
+            save(current, event)
+            main.post { show(event) }
+        }
+        current.mic = MicCapture(
+            onAudio = current::onAudio,
+            onSnapshot = { snapshot -> main.post { if (recording === current) show(current, snapshot) } },
+            onFailure = { message -> main.post { if (recording === current) { warn(message); finish() } } },
         )
-        capture = session
-        session.start()
+        recording = current
+        current.mic.start()
     }
 
-    private fun show(snapshot: CaptureSnapshot) {
-        mutableState.value = RecordingState(running = true, capture = snapshot)
-        if (snapshot.muted != notifiedMuted) {
-            notifiedMuted = snapshot.muted
-            getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, notification(snapshot.muted))
+    /** Stops the mic at once, then finishes the speech already recorded. */
+    private fun finish() {
+        val current = recording ?: return
+        if (mutableState.value.phase == Phase.FINISHING) return
+        update { copy(phase = Phase.FINISHING) }
+        thread(name = "finish") {
+            current.mic.stopAndWait()
+            runCatching { current.wav?.close() }
+            current.pipeline.finish()
+            runCatching { current.writer.close() }
+            main.post {
+                recording = null
+                stopSelf()
+            }
         }
     }
 
+    private fun save(current: Recording, event: PipelineEvent) {
+        try {
+            when (event) {
+                is PipelineEvent.Transcribed -> current.writer.transcribed(event)
+                is PipelineEvent.Translated -> current.writer.translated(event)
+                else -> Unit
+            }
+        } catch (_: IOException) {
+            main.post { warn("The transcript could not be saved. Your storage may be full.") }
+        }
+    }
+
+    private fun show(event: PipelineEvent) {
+        when (event) {
+            is PipelineEvent.Partial -> update { copy(partial = event.text) }
+            is PipelineEvent.Transcribed -> update {
+                copy(lines = lines + TranscriptLine(event.id, event.startMs, event.endMs, event.text), partial = "")
+            }
+            is PipelineEvent.Translated -> update {
+                copy(
+                    lines = lines.map { if (it.id == event.id) it.copy(translation = event.text) else it },
+                    latenciesMs = latenciesMs + event.latencyMs,
+                )
+            }
+            is PipelineEvent.Failed -> {
+                warn("Transcription stopped: ${event.message}")
+                finish()
+            }
+        }
+    }
+
+    private fun show(current: Recording, snapshot: CaptureSnapshot) {
+        val state = mutableState.value
+        val memory = if (snapshot.audioMs / 5000 != state.capture.audioMs / 5000) {
+            maxOf(state.peakMemoryMb, residentMemoryMb())
+        } else {
+            state.peakMemoryMb
+        }
+        update {
+            copy(
+                capture = snapshot, backlogMs = current.pipeline.backlogMs,
+                droppedMs = current.pipeline.droppedMs, peakMemoryMb = memory,
+            )
+        }
+        val text = when {
+            snapshot.muted -> R.string.notification_silenced
+            mutableState.value.phase == Phase.LOADING -> R.string.notification_loading
+            else -> R.string.notification_text
+        }
+        if (text != shownText) {
+            shownText = text
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
+        }
+    }
+
+    private fun warn(message: String) = update { copy(error = message) }
+
     private fun fail(message: String) {
-        mutableState.value = mutableState.value.copy(running = false, error = message)
+        warn(message)
         stopSelf()
+    }
+
+    private inline fun update(change: RecordingState.() -> RecordingState) {
+        mutableState.value = mutableState.value.change()
     }
 
     // Released in onDestroy. A timeout would silently end long recordings.
@@ -104,7 +240,7 @@ class RecordingService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun notification(muted: Boolean): Notification {
+    private fun notification(text: Int): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -112,7 +248,6 @@ class RecordingService : Service() {
             this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
         val icon = Icon.createWithResource(this, R.drawable.ic_notification)
-        val text = if (muted) R.string.notification_silenced else R.string.notification_text
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(icon)
             .setContentTitle(getString(R.string.notification_title))
@@ -136,15 +271,20 @@ class RecordingService : Service() {
 
         /** Call only while the app is on screen and RECORD_AUDIO is granted. */
         fun start(context: Context) {
-            mutableState.value = RecordingState()
             context.startService(intent(context, ACTION_START))
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, RecordingService::class.java))
+            if (state.value.active) context.startService(intent(context, ACTION_STOP))
         }
 
         private fun intent(context: Context, action: String) =
             Intent(context, RecordingService::class.java).setAction(action)
     }
 }
+
+/** Physical memory used by the whole app, including the native model memory. */
+fun residentMemoryMb(): Int = runCatching {
+    java.io.File("/proc/self/status").readLines().first { it.startsWith("VmRSS:") }
+        .filter { it.isDigit() }.toInt() / 1024
+}.getOrDefault(0)

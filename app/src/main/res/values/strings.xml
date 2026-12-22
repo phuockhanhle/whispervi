@@ -6,4 +6,5 @@
     <string name="notification_text">Audio stays on this phone</string>
     <string name="notification_silenced">Microphone muted by Android or another app</string>
     <string name="stop">Stop</string>
+    <string name="notification_loading">Loading models. Your speech is already being recorded.</string>
 </resources>

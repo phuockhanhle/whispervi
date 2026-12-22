@@ -3,7 +3,8 @@
 
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
 
-    <!-- No INTERNET permission: this version cannot send anything off the phone. -->
+    <!-- INTERNET is only used by Models.download, to fetch the models once. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

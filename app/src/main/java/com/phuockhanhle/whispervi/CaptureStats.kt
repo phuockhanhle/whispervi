@@ -1,10 +1,10 @@
 package com.phuockhanhle.whispervi
 
+import com.phuockhanhle.whispervi.core.SAMPLE_RATE
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sqrt
 
-const val SAMPLE_RATE = 16_000
 const val SILENCE_DB = -90f
 
 /** What the screen shows. [captureRatio] near 1.0 means no audio was lost. */
