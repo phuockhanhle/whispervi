@@ -77,6 +77,18 @@ class PipelineTest {
     }
 
     @Test(timeout = 10_000)
+    fun sentencesStartEarlyButNeverOverlap() {
+        val events = run { p ->
+            p.put(silence(16_000)); p.put(speech()); p.put(silence()); p.put(speech()); p.put(silence())
+        }
+        // 0.3 s (4800 samples) before the first, but only the 0.1 s gap before the second.
+        assertEquals(
+            listOf("heard 6400", "heard 3200"),
+            events.filterIsInstance<PipelineEvent.Transcribed>().map { it.text },
+        )
+    }
+
+    @Test(timeout = 10_000)
     fun unfinishedSpeechIsKeptWhenRecordingStops() {
         val events = run { it.put(speech()) }
         assertEquals("vi:heard 1600", events.filterIsInstance<PipelineEvent.Translated>().single().text)

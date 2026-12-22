@@ -2,16 +2,18 @@
 
 Listens to English or French, shows the transcript, and translates it into Vietnamese. Everything runs **on the phone, offline**, even with the screen locked.
 
-> **Status:** version 0.2 is feature-complete and passes automated tests on an Android emulator. It has not been measured on its target phone, the Galaxy S25, yet.
+> **Status:** version 0.3 is feature-complete and passes automated tests on an Android emulator. It has not been measured on its target phone, the Galaxy S25, yet.
 
 ## Features
 
 - Live transcript and Vietnamese translation, with provisional text while you speak
+- **Imports audio and video files** (MP3, M4A, WAV, MP4 and more), chosen in the app or shared from another one
 - Keeps recording when the screen is locked or another app is open
 - Saves text line by line, so a crash loses at most one sentence
 - Optional audio recording, off by default
 - Searchable history, sharing, and text or WAV export
 - Works in airplane mode after one 1.2 GB download
+- Built-in self-test that measures speed, memory, battery and heat on your phone
 
 ## How it works
 
@@ -38,7 +40,7 @@ Development builds are in the [Build workflow](https://github.com/phuockhanhle/w
 
 ## Try it on your computer
 
-The CLI runs the same pipeline as the app. It needs Java 17+, and [ffmpeg](https://ffmpeg.org) for anything other than 16 kHz mono WAV.
+The CLI runs the same pipeline as the app. It needs Java 17+, and [ffmpeg](https://ffmpeg.org) for anything other than 16-bit WAV.
 
 ```sh
 git clone https://github.com/phuockhanhle/whispervi && cd whispervi
@@ -60,6 +62,10 @@ git clone https://github.com/phuockhanhle/whispervi && cd whispervi
 
 On Windows, use `whispervi.bat`. No computer? Add a recording to [`samples/`](samples) and GitHub runs it for you.
 
+## Measure your phone
+
+Open **Details** and choose **2 min** or **30 min** under Self-test. The app plays built-in speech into the real pipeline at normal speed, so the microphone is not needed and you can lock the screen. The report can be shared as text and contains no personal data.
+
 ## Known limits
 
 - Recording must be started with the app open. Android does not allow starting the microphone from the background.
@@ -72,7 +78,7 @@ On Windows, use `whispervi.bat`. No computer? Add a recording to [`samples/`](sa
 | Folder | Contents |
 |---|---|
 | `core` | Pipeline, tokenizer, beam search, storage and downloads. Plain Kotlin, shared by both apps |
-| `app` | Android app |
+| `app` | Android app. `WorkService` keeps a `Work` alive in the background: `TranscriptionWork` (microphone or file) or `SelfTestWork` |
 | `cli` | Command-line tool |
 | `tools` | Model conversion and comparison, in Python |
 
@@ -83,5 +89,7 @@ On Windows, use `whispervi.bat`. No computer? Add a recording to [`samples/`](sa
 | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC-BY-4.0 |
 | [Meta NLLB-200 distilled 600M](https://huggingface.co/facebook/nllb-200-distilled-600M) | CC-BY-NC-4.0, **non-commercial only** |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
+
+The self-test and samples use a public-domain recording of President Kennedy and three CC0 clips from [Mozilla Common Voice](https://commonvoice.mozilla.org).
 
 Speech models run on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and translation on [ONNX Runtime](https://onnxruntime.ai).

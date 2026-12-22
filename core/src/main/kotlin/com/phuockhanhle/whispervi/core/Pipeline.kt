@@ -111,14 +111,19 @@ class Pipeline(
 
     private fun listen(engines: Engines) {
         val detector = engines.detector
-        val recent = Recent()
+        val history = History()
         var received = 0L
         var nextId = 0
         var sincePartial = 0
+        var previousEnd = 0L
+        var speakingFrom = -1L
 
         fun emit(speech: Speech, arrivedMs: Long) {
             val began = clockMs()
-            val text = engines.transcriber.transcribe(speech.samples).trim()
+            // Detection reacts slightly late, which can cut off a short first word.
+            val start = maxOf(previousEnd, speech.startSample - PREROLL, 0)
+            previousEnd = speech.endSample
+            val text = engines.transcriber.transcribe(history.between(start, speech.startSample) + speech.samples).trim()
             if (text.none { it.isLetterOrDigit() }) return
             val id = nextId++
             onEvent(
@@ -139,19 +144,20 @@ class Pipeline(
             }
             received += chunk.samples.size
             detector.accept(chunk.samples)
-            recent.add(chunk.samples, detector.speaking)
+            history.add(chunk.samples)
             val done = detector.drain()
             if (done.isNotEmpty()) {
                 done.forEach { emit(it, chunk.arrivedMs) }
-                recent.clear()
                 sincePartial = 0
+                speakingFrom = -1
                 onEvent(PipelineEvent.Partial(""))
             } else if (partials && detector.speaking) {
+                if (speakingFrom < 0) speakingFrom = maxOf(previousEnd, received - chunk.samples.size - PREROLL)
                 sincePartial += chunk.samples.size
                 // Skip provisional text whenever there is real work waiting.
                 if (sincePartial >= PARTIAL_EVERY && audio.size <= 2) {
                     sincePartial = 0
-                    onEvent(PipelineEvent.Partial(engines.transcriber.transcribe(recent.samples()).trim()))
+                    onEvent(PipelineEvent.Partial(engines.transcriber.transcribe(history.between(speakingFrom, received)).trim()))
                 }
             }
         }
@@ -172,31 +178,20 @@ class Pipeline(
         }
     }
 
-    /** Audio of the current sentence, with a little from before it was noticed. */
-    private class Recent {
-        private val chunks = ArrayDeque<FloatArray>()
-        private var size = 0
+    /** The last seconds of audio, addressed by position in the recording. */
+    private class History {
+        private val ring = FloatArray(SAMPLE_RATE * 15)
+        private var end = 0L
 
-        fun add(samples: FloatArray, speaking: Boolean) {
-            chunks += samples
-            size += samples.size
-            val keep = if (speaking) MAX_RECENT else PREROLL
-            while (size - chunks.first().size >= keep) size -= chunks.removeFirst().size
+        fun add(samples: FloatArray) {
+            for (s in samples) ring[(end++ % ring.size).toInt()] = s
         }
 
-        fun samples(): FloatArray {
-            val out = FloatArray(size)
-            var at = 0
-            for (c in chunks) {
-                c.copyInto(out, at)
-                at += c.size
-            }
-            return out
-        }
-
-        fun clear() {
-            chunks.clear()
-            size = 0
+        /** Whatever is still remembered of this stretch. */
+        fun between(from: Long, to: Long): FloatArray {
+            val start = maxOf(from, end - ring.size, 0)
+            val stop = minOf(to, end)
+            return FloatArray((stop - start).coerceAtLeast(0).toInt()) { ring[((start + it) % ring.size).toInt()] }
         }
     }
 
@@ -204,7 +199,6 @@ class Pipeline(
         const val END = -1
         const val QUEUE_CHUNKS = 600 // One minute of 100 ms chunks.
         const val PARTIAL_EVERY = SAMPLE_RATE * 3 / 2
-        const val PREROLL = SAMPLE_RATE / 2
-        const val MAX_RECENT = SAMPLE_RATE * 12
+        const val PREROLL = SAMPLE_RATE * 3 / 10
     }
 }
