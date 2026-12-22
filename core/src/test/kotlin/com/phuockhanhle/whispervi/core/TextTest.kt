@@ -49,6 +49,17 @@ class TextTest {
     }
 
     @Test
+    fun importedSessionKeepsItsFileName() {
+        val store = SessionStore(folder.root)
+        store.create(Language.ENGLISH, 7, "talk.mp3").use {
+            it.transcribed(PipelineEvent.Transcribed(0, 0, 900, "Hello", 1))
+        }
+        val session = store.read("7")!!
+        assertEquals("talk.mp3", session.title)
+        assertTrue(session.matches("TALK"))
+    }
+
+    @Test
     fun emptySessionLeavesNothingBehind() {
         SessionStore(folder.root).create(Language.ENGLISH, 5).close()
         assertFalse(File(folder.root, "5").exists())
@@ -57,7 +68,7 @@ class TextTest {
     @Test
     fun wavHeaderMatchesItsContent() {
         val file = File(folder.root, "a.wav")
-        WavWriter(file).use { it.write(ShortArray(1600) { 7 }, 1600) }
+        WavWriter(file).use { it.write(FloatArray(1600) { 0.1f }) }
         javax.sound.sampled.AudioSystem.getAudioInputStream(file).use {
             assertEquals(1600, it.frameLength)
             assertEquals(16_000f, it.format.sampleRate, 0f)

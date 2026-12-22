@@ -22,11 +22,11 @@ jobs:
       - name: Add test speech
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          curl -sSfL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj --wildcards '*/test_wavs/*'
           mkdir -p app/src/androidTest/assets
-          for l in en fr; do
-            ffmpeg -v error -i sherpa-onnx-nemo-*/test_wavs/$l.wav -ac 1 -ar 16000 -c:a pcm_s16le -bitexact app/src/androidTest/assets/$l.wav
-          done
+          clip=app/src/main/assets/selftest/fr.wav
+          ffmpeg -v error -i $clip -ac 2 -ar 44100 -b:a 128k app/src/androidTest/assets/fr.mp3
+          ffmpeg -v error -f lavfi -i color=black:s=128x128:r=5 -i $clip -shortest -ac 2 -ar 48000 -c:a aac app/src/androidTest/assets/fr.mp4
+
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -43,4 +43,4 @@ jobs:
           script: ./gradlew :app:connectedDebugAndroidTest -Pabi=x86_64 || (adb logcat -d -s WhisperViTest AndroidRuntime TestRunner DEBUG | tail -150; exit 1)
       - name: Show results
         if: always()
-        run: grep -rhoE '(Transcribed|Translated|SCREEN OFF|Failed)[(:].*' app/build/outputs/androidTest-results/ | sort -u | head -40 || true
+        run: grep -rhoE '(Transcribed|Translated|SCREEN OFF|Failed|IMPORTED|REPORT)[(: ].*' app/build/outputs/androidTest-results/ | awk '!seen[$0]++' | head -90 || true

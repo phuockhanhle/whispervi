@@ -10,10 +10,10 @@ import com.phuockhanhle.whispervi.core.Session
 import com.phuockhanhle.whispervi.core.TranscriptLine
 import com.phuockhanhle.whispervi.core.Tuning
 import com.phuockhanhle.whispervi.core.clock
+import com.phuockhanhle.whispervi.core.percentile
 import java.io.File
 import java.io.PrintStream
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.system.exitProcess
 
 private val HELP = """Usage: ./whispervi AUDIO_FILE --lang en|fr [options]
@@ -172,7 +172,7 @@ private fun transcribe(file: File, options: Options, models: Models): Int {
 
     if (lines.isEmpty()) println("No speech found.")
     options.out?.let {
-        it.writeText(Session("", options.language, 0, lines.values.toList(), null).toText())
+        it.writeText(Session("", options.language, 0, lines.values.toList()).toText())
         System.err.println("Saved $it")
     }
     val audio = samples.toDouble() / SAMPLE_RATE
@@ -180,10 +180,8 @@ private fun transcribe(file: File, options: Options, models: Models): Int {
     System.err.println("Audio ${number(audio)} s, processed in ${number(seconds)} s")
     System.err.println("Recognition ${number(asrMs / 1000.0)} s, translation ${number(translationMs / 1000.0)} s")
     if (options.realtime && latencies.isNotEmpty()) {
-        val sorted = latencies.sorted()
-        fun percentile(p: Double) = sorted[(ceil(p * sorted.size).toInt() - 1).coerceAtLeast(0)]
         System.err.println(
-            "Latency after speech ends: p50 ${percentile(0.5)} ms, p95 ${percentile(0.95)} ms, dropped ${pipeline.droppedMs} ms",
+            "Latency after speech ends: p50 ${latencies.percentile(0.5)} ms, p95 ${latencies.percentile(0.95)} ms, dropped ${pipeline.droppedMs} ms",
         )
     }
     return 0

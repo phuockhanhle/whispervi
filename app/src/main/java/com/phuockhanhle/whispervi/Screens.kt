@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,12 +54,12 @@ import com.phuockhanhle.whispervi.core.Language
 import com.phuockhanhle.whispervi.core.Session
 import com.phuockhanhle.whispervi.core.TranscriptLine
 import com.phuockhanhle.whispervi.core.clock
+import com.phuockhanhle.whispervi.core.percentile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.ceil
 
 @Composable
 fun WhisperViTheme(content: @Composable () -> Unit) {
@@ -81,7 +82,10 @@ fun App(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
-    onShare: (Session) -> Unit,
+    toImport: ImportFile?,
+    onChooseFile: () -> Unit,
+    onImportDone: () -> Unit,
+    onShare: (String) -> Unit,
     onSaveText: (Session) -> Unit,
     onSaveAudio: (Session) -> Unit,
 ) {
@@ -98,7 +102,57 @@ fun App(
                 BackHandler { history = false }
                 HistoryScreen({ history = false }, { openId = it })
             }
-            else -> LiveScreen(micDenied, onStart, onStop, onOpenSettings) { history = true }
+            else -> LiveScreen(micDenied, onStart, onStop, onOpenSettings, onChooseFile, onShare) { history = true }
+        }
+    }
+    if (toImport != null) {
+        ImportDialog(toImport, onImportDone) {
+            onImportDone()
+            history = false
+            openId = null
+        }
+    }
+}
+
+@Composable
+private fun ImportDialog(file: ImportFile, onCancel: () -> Unit, onStarted: () -> Unit) {
+    val context = LocalContext.current
+    val state by WorkService.state.collectAsStateWithLifecycle()
+    val download by Downloads.state.collectAsStateWithLifecycle()
+    var language by remember { mutableStateOf(Settings(context).language) }
+    val ready = remember(download.running) { models(context).missing().isEmpty() }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Transcribe this file?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Language spoken in the file:")
+                LanguageChips(language, enabled = true) { language = it }
+                when {
+                    !ready -> Text("Download the models first, then choose the file again.", color = MaterialTheme.colorScheme.error)
+                    state.active -> Text("Stop what is running first.", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = ready && !state.active,
+                onClick = {
+                    WorkService.start(context, Request.Import(language, file.uri, file.name))
+                    onStarted()
+                },
+            ) { Text("Transcribe") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun LanguageChips(selected: Language, enabled: Boolean, onSelect: (Language) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Language.entries.forEach {
+            FilterChip(it == selected, { onSelect(it) }, { Text(it.label) }, enabled = enabled)
         }
     }
 }
@@ -109,10 +163,12 @@ private fun ColumnScope.LiveScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
+    onChooseFile: () -> Unit,
+    onShare: (String) -> Unit,
     onHistory: () -> Unit,
 ) {
     val context = LocalContext.current
-    val state by RecordingService.state.collectAsStateWithLifecycle()
+    val state by WorkService.state.collectAsStateWithLifecycle()
     val download by Downloads.state.collectAsStateWithLifecycle()
     val settings = remember { Settings(context) }
     var language by remember { mutableStateOf(settings.language) }
@@ -125,13 +181,11 @@ private fun ColumnScope.LiveScreen(
         TextButton(onClick = onHistory) { Text("History") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Language.entries.forEach {
-            FilterChip(
-                selected = it == language,
-                enabled = !state.active && !download.running,
-                onClick = { language = it; settings.language = it },
-                label = { Text(it.label) },
-            )
+        // During an import or test, show the language that is really being used.
+        val used = (state.request as? Request.Import)?.language?.takeIf { state.active }
+        LanguageChips(used ?: language, enabled = !state.active && !download.running) {
+            language = it
+            settings.language = it
         }
         Text("→ Vietnamese")
     }
@@ -153,33 +207,84 @@ private fun ColumnScope.LiveScreen(
     if (state.droppedMs > 0) {
         Text("${state.droppedMs / 1000} s of speech was skipped because the phone could not keep up.", color = MaterialTheme.colorScheme.error)
     }
-    val status = when (state.phase) {
-        Phase.IDLE -> "Ready"
-        Phase.LOADING -> "Loading models. You can already speak."
-        Phase.LISTENING -> if (state.capture.muted) "Muted by Android or another app" else "Listening. You can lock the screen."
-        Phase.FINISHING -> "Finishing the last sentences"
-    }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(status(state), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = { details = !details }) { Text(if (details) "Hide details" else "Details") }
     }
-    if (details) Details(state)
-    LinearProgressIndicator(
-        progress = { if (state.active) ((state.capture.levelDb + 60f) / 60f).coerceIn(0f, 1f) else 0f },
-        modifier = Modifier.fillMaxWidth().height(8.dp),
-    )
+    if (details) {
+        Details(state)
+        SelfTestButtons(enabled = !state.active, onShare)
+    }
+    val bar = when {
+        !state.active -> 0f
+        state.request is Request.Listen -> ((state.capture.levelDb + 60f) / 60f).coerceIn(0f, 1f)
+        else -> state.progress
+    }
+    val barModifier = Modifier.fillMaxWidth().height(8.dp)
+    if (bar == null) LinearProgressIndicator(barModifier) else LinearProgressIndicator({ bar }, barModifier)
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
     ) {
         Text("Keep audio (about 115 MB per hour)", Modifier.weight(1f))
         Switch(keepAudio, { keepAudio = it; settings.keepAudio = it }, enabled = !state.active)
     }
-    Button(
-        onClick = if (state.active) onStop else onStart,
-        enabled = state.phase != Phase.FINISHING,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-    ) {
-        Text(if (state.active) "Stop" else "Start")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = if (state.active) onStop else onStart,
+            enabled = state.phase != Phase.FINISHING,
+            modifier = Modifier.weight(1f).height(56.dp),
+        ) {
+            Text(if (state.active) "Stop" else "Start")
+        }
+        if (!state.active) {
+            OutlinedButton(onChooseFile, Modifier.weight(1f).height(56.dp)) { Text("Import audio") }
+        }
+    }
+}
+
+private fun status(state: WorkState): String = when (state.request) {
+    is Request.Import -> when (state.phase) {
+        Phase.IDLE -> if (state.error == null) "Saved in History" else "Stopped"
+        Phase.LOADING -> "Loading models"
+        Phase.RUNNING -> "Transcribing ${state.request.name}" + (state.progress?.let { " (${(it * 100).toInt()}%)" } ?: "")
+        Phase.FINISHING -> "Finishing the last sentences"
+    }
+    is Request.SelfTest -> when (state.phase) {
+        Phase.IDLE -> "Self-test finished. See Details."
+        Phase.LOADING -> "Loading models"
+        Phase.RUNNING -> "Self-test running (${((state.progress ?: 0f) * 100).toInt()}%). You can lock the screen."
+        Phase.FINISHING -> "Writing the report"
+    }
+    else -> when (state.phase) {
+        Phase.IDLE -> "Ready"
+        Phase.LOADING -> "Loading models. You can already speak."
+        Phase.RUNNING -> if (state.capture.muted) "Muted by Android or another app" else "Listening. You can lock the screen."
+        Phase.FINISHING -> "Finishing the last sentences"
+    }
+}
+
+@Composable
+private fun SelfTestButtons(enabled: Boolean, onShare: (String) -> Unit) {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf<String?>(null) }
+    val state by WorkService.state.collectAsStateWithLifecycle()
+    val saved = remember(state.report) { reportFile(context).exists() }
+    fun test(minutes: Long) = WorkService.start(context, Request.SelfTest(minutes * 60_000))
+
+    Text("Self-test with built-in speech", style = MaterialTheme.typography.titleSmall)
+    Row {
+        TextButton({ test(2) }, enabled = enabled) { Text("2 min") }
+        TextButton({ test(30) }, enabled = enabled) { Text("30 min") }
+        if (saved) TextButton({ report = reportFile(context).readText() }, enabled = enabled) { Text("Last report") }
+    }
+    report?.let { text ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("Self-test report") },
+            text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton({ onShare(text) }) { Text("Share") } },
+            dismissButton = { TextButton({ report = null }) { Text("Close") } },
+        )
     }
 }
 
@@ -246,19 +351,22 @@ private fun Line(line: TranscriptLine, active: Boolean) {
 }
 
 @Composable
-private fun Details(state: RecordingState) {
+private fun Details(state: WorkState) {
     val c = state.capture
-    val sorted = state.latenciesMs.sorted()
-    fun percentile(p: Double) =
-        if (sorted.isEmpty()) "-" else "${sorted[(ceil(p * sorted.size).toInt() - 1).coerceAtLeast(0)]} ms"
+    fun delay(p: Double) = state.latenciesMs.percentile(p)?.let { "$it ms" } ?: "-"
     Column(Modifier.padding(bottom = 8.dp)) {
-        Stat("Time passed", clock(c.elapsedMs))
-        Stat("Captured", String.format(Locale.ROOT, "%.1f%%", c.captureRatio * 100))
-        Stat("Longest gap", "${c.longestGapMs} ms")
-        Stat("Time muted", clock(c.mutedMs))
-        Stat("Mic restarts", c.restarts.toString())
-        Stat("Translation delay, typical", percentile(0.5))
-        Stat("Translation delay, slowest 5%", percentile(0.95))
+        if (state.request is Request.Listen) {
+            Stat("Time passed", clock(c.elapsedMs))
+            Stat("Captured", String.format(Locale.ROOT, "%.1f%%", c.captureRatio * 100))
+            Stat("Longest gap", "${c.longestGapMs} ms")
+            Stat("Time muted", clock(c.mutedMs))
+            Stat("Mic restarts", c.restarts.toString())
+        }
+        // A file is read faster than it plays, so a delay would mean nothing.
+        if (state.request !is Request.Import) {
+            Stat("Translation delay, typical", delay(0.5))
+            Stat("Translation delay, slowest 5%", delay(0.95))
+        }
         Stat("Waiting audio", "${state.backlogMs} ms")
         Stat("Peak memory", "${state.peakMemoryMb} MB")
     }
@@ -296,7 +404,7 @@ private fun HistoryScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         items(shown, key = { it.id }) { s ->
             Column(Modifier.fillMaxWidth().clickable { onOpen(s.id) }.padding(vertical = 14.dp)) {
                 Text(
-                    s.lines.firstOrNull { it.matches(query) }?.text ?: "Audio only", maxLines = 1,
+                    s.title ?: s.lines.firstOrNull { it.matches(query) }?.text ?: "Audio only", maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -316,22 +424,23 @@ private fun TranscriptLine.matches(query: String) =
 private fun SessionScreen(
     id: String,
     onBack: () -> Unit,
-    onShare: (Session) -> Unit,
+    onShare: (String) -> Unit,
     onSaveText: (Session) -> Unit,
     onSaveAudio: (Session) -> Unit,
 ) {
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
-    val state by RecordingService.state.collectAsStateWithLifecycle()
+    val state by WorkService.state.collectAsStateWithLifecycle()
     var session by remember { mutableStateOf<Session?>(null) }
     LaunchedEffect(id, state.active) {
         session = withContext(Dispatchers.IO) { sessions(context).read(id) }
     }
     TextButton(onClick = onBack) { Text("Back") }
     val s = session ?: return
-    Text(date(s), style = MaterialTheme.typography.titleLarge)
+    Text(s.title ?: date(s), style = MaterialTheme.typography.titleLarge)
+    if (s.title != null) Text(date(s), style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth()) {
-        TextButton(onClick = { onShare(s) }) { Text("Share") }
+        TextButton(onClick = { onShare(s.toText()) }) { Text("Share") }
         TextButton(onClick = { onSaveText(s) }) { Text("Save text") }
         if (s.audio != null) TextButton(onClick = { onSaveAudio(s) }) { Text("Save audio") }
         TextButton(onClick = { confirm = true }, enabled = !state.active) { Text("Delete") }

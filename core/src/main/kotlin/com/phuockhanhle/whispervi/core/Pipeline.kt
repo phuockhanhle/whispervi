@@ -60,17 +60,22 @@ class Pipeline(
 
     /** For live audio: never blocks the microphone. */
     fun offer(samples: FloatArray) {
+        if (samples.isEmpty()) return
         if (!audio.offer(Chunk(samples, clockMs()))) dropped.addAndGet(samples.size.toLong())
     }
 
     /** For files: waits until there is room. */
     fun put(samples: FloatArray) {
-        while (!failed && !audio.offer(Chunk(samples, clockMs()), 100, TimeUnit.MILLISECONDS)) Unit
+        if (samples.isNotEmpty()) waitToAdd(Chunk(samples, clockMs()))
+    }
+
+    private fun waitToAdd(chunk: Chunk) {
+        while (!failed && !audio.offer(chunk, 100, TimeUnit.MILLISECONDS)) Unit
     }
 
     /** Processes everything received so far, then frees the models. */
     fun finish() {
-        put(FloatArray(0))
+        waitToAdd(Chunk(FloatArray(0), clockMs())) // An empty chunk marks the end.
         worker.join()
     }
 

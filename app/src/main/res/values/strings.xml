@@ -7,4 +7,7 @@
     <string name="notification_silenced">Microphone muted by Android or another app</string>
     <string name="stop">Stop</string>
     <string name="notification_loading">Loading models. Your speech is already being recorded.</string>
+    <string name="notification_import_title">Transcribing your file</string>
+    <string name="notification_test_title">WhisperVi self-test</string>
+    <string name="notification_offline">Everything runs on this phone</string>
 </resources>

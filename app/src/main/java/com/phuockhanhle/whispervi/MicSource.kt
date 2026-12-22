@@ -13,30 +13,25 @@ import kotlin.math.max
 
 /**
  * Reads 16 kHz mono PCM in 100 ms frames on its own thread. [onAudio] runs on that
- * thread and must be quick, or audio will be lost. The buffer is reused.
+ * thread and must be quick, or audio will be lost.
  */
-class MicCapture(
-    private val onAudio: (ShortArray, Int) -> Unit,
-    private val onSnapshot: (CaptureSnapshot) -> Unit,
-    private val onFailure: (String) -> Unit,
-) {
+class MicSource(private val onSnapshot: (CaptureSnapshot) -> Unit) : AudioSource {
     @Volatile private var running = false
     @Volatile private var muted = false
 
     private var worker: Thread? = null
 
-    fun start() {
+    override fun start(onAudio: (FloatArray) -> Unit, onEnd: (String?) -> Unit) {
         running = true
-        worker = thread(name = "mic-capture") { run() }
+        worker = thread(name = "mic-capture") { run(onAudio, onEnd) }
     }
 
-    /** Returns once the last audio has been delivered. */
-    fun stopAndWait() {
+    override fun stopAndWait() {
         running = false
         worker?.join()
     }
 
-    private fun run() {
+    private fun run(onAudio: (FloatArray) -> Unit, onEnd: (String?) -> Unit) {
         val stats = CaptureStats(SystemClock.elapsedRealtime())
         val frame = ShortArray(SAMPLE_RATE / 10)
         var failures = 0
@@ -48,7 +43,7 @@ class MicCapture(
                         val count = record.read(frame, 0, frame.size)
                         if (count <= 0) break
                         failures = 0
-                        onAudio(frame, count)
+                        onAudio(FloatArray(count) { frame[it] / 32768f })
                         onSnapshot(stats.onAudio(frame, count, SystemClock.elapsedRealtime(), muted))
                     }
                 } finally {
@@ -58,7 +53,7 @@ class MicCapture(
             if (!running) return
             if (++failures > MAX_FAILURES) {
                 running = false
-                onFailure("The microphone is unavailable. Another app may be using it.")
+                onEnd("The microphone is unavailable. Another app may be using it.")
                 return
             }
             stats.onRestart()

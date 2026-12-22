@@ -8,10 +8,15 @@ data class TranscriptLine(
     val id: Int, val startMs: Long, val endMs: Long, val text: String, val translation: String? = null,
 )
 
-data class Session(val id: String, val language: Language, val startedAt: Long, val lines: List<TranscriptLine>, val audio: File?) {
+data class Session(
+    val id: String, val language: Language, val startedAt: Long, val lines: List<TranscriptLine>,
+    val audio: File? = null,
+    /** The file name, for imported audio. */
+    val title: String? = null,
+) {
     val durationMs get() = lines.maxOfOrNull { it.endMs } ?: 0
 
-    fun matches(query: String) = query.isBlank() ||
+    fun matches(query: String) = query.isBlank() || title?.contains(query, true) == true ||
         lines.any { it.text.contains(query, true) || it.translation?.contains(query, true) == true }
 
     fun toText(): String = lines.joinToString("\n\n") { line ->
@@ -29,9 +34,9 @@ fun clock(ms: Long): String {
  * a flat battery loses at most the sentence being spoken.
  */
 class SessionStore(private val root: File) {
-    fun create(language: Language, startedAt: Long): SessionWriter {
+    fun create(language: Language, startedAt: Long, title: String? = null): SessionWriter {
         val dir = File(root, startedAt.toString()).apply { mkdirs() }
-        return SessionWriter(dir, language, startedAt)
+        return SessionWriter(dir, language, startedAt, title)
     }
 
     fun list(): List<Session> =
@@ -42,13 +47,17 @@ class SessionStore(private val root: File) {
         val file = File(dir, FILE)
         if (!file.isFile) return null
         var language: Language? = null
+        var title: String? = null
         val lines = LinkedHashMap<Int, TranscriptLine>()
         // A crash can leave a half-written last line, so bad lines are skipped.
         file.forEachLine { raw ->
             val f = raw.split('\t')
             runCatching {
                 when (f[0]) {
-                    "M" -> language = Language.fromCode(f[1])
+                    "M" -> {
+                        language = Language.fromCode(f[1])
+                        title = f.getOrNull(3)
+                    }
                     "S" -> lines[f[1].toInt()] = TranscriptLine(f[1].toInt(), f[2].toLong(), f[3].toLong(), f[4])
                     "T" -> lines.computeIfPresent(f[1].toInt()) { _, l -> l.copy(translation = f[2]) }
                 }
@@ -56,7 +65,7 @@ class SessionStore(private val root: File) {
         }
         return Session(
             id, language ?: return null, id.toLongOrNull() ?: return null,
-            lines.values.toList(), File(dir, AUDIO).takeIf { it.isFile },
+            lines.values.toList(), File(dir, AUDIO).takeIf { it.isFile }, title,
         )
     }
 
@@ -71,13 +80,13 @@ class SessionStore(private val root: File) {
     }
 }
 
-class SessionWriter(private val dir: File, language: Language, startedAt: Long) : AutoCloseable {
+class SessionWriter(private val dir: File, language: Language, startedAt: Long, title: String?) : AutoCloseable {
     val id = startedAt.toString()
     private val out = FileOutputStream(File(dir, SessionStore.FILE), true)
     private var wrote = false
 
     init {
-        line("M", language.code, startedAt.toString())
+        line(*listOfNotNull("M", language.code, startedAt.toString(), title).toTypedArray())
     }
 
     @Synchronized
@@ -113,15 +122,16 @@ class WavWriter(file: File) : AutoCloseable {
         header()
     }
 
-    fun write(samples: ShortArray, count: Int) {
-        val data = ByteArray(count * 2)
-        for (i in 0 until count) {
-            data[i * 2] = samples[i].toInt().toByte()
-            data[i * 2 + 1] = (samples[i].toInt() shr 8).toByte()
+    fun write(samples: FloatArray) {
+        val data = ByteArray(samples.size * 2)
+        for (i in samples.indices) {
+            val value = (samples[i] * 32768f).toInt().coerceIn(-32768, 32767)
+            data[i * 2] = value.toByte()
+            data[i * 2 + 1] = (value shr 8).toByte()
         }
         out.write(data)
         bytes += data.size
-        sinceHeader += count
+        sinceHeader += samples.size
         if (sinceHeader >= SAMPLE_RATE * 5) header()
     }
 
