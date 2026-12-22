@@ -1,0 +1,29 @@
+name: Compare models
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/compare_models.py, .github/workflows/compare.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==4.46.3 sentencepiece sacremoses soundfile sherpa-onnx jiwer sacrebleu huggingface_hub llama-cpp-python
+      - run: |
+          curl -sSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
+          python tools/compare_models.py --parakeet sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comparison
+          path: comparison.json
