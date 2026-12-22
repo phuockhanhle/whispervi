@@ -244,7 +244,11 @@ private fun ColumnScope.LiveScreen(
 
 private fun status(state: WorkState): String = when (state.request) {
     is Request.Import -> when (state.phase) {
-        Phase.IDLE -> if (state.error == null) "Saved in History" else "Stopped"
+        Phase.IDLE -> when {
+            state.error != null -> "Stopped"
+            state.lines.isEmpty() -> "No speech found in this file"
+            else -> "Saved in History"
+        }
         Phase.LOADING -> "Loading models"
         Phase.RUNNING -> "Transcribing ${state.request.name}" + (state.progress?.let { " (${(it * 100).toInt()}%)" } ?: "")
         Phase.FINISHING -> "Finishing the last sentences"

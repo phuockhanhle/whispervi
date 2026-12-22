@@ -43,4 +43,5 @@ jobs:
           script: ./gradlew :app:connectedDebugAndroidTest -Pabi=x86_64 || (adb logcat -d -s WhisperViTest AndroidRuntime TestRunner DEBUG | tail -150; exit 1)
       - name: Show results
         if: always()
-        run: grep -rhoE '(Transcribed|Translated|SCREEN OFF|Failed|IMPORTED|REPORT)[(: ].*' app/build/outputs/androidTest-results/ | awk '!seen[$0]++' | head -90 || true
+        run: |
+          grep -rhoE '(Transcribed|Translated|SCREEN OFF|Failed|IMPORTED|REPORT)[(: ].*' app/build/outputs/androidTest-results/ | awk '!seen[$0]++' | head -90 || true
