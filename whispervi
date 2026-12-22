@@ -1,0 +1,5 @@
+#!/bin/sh
+# Builds the CLI if needed, then runs it. Needs Java 17 or newer.
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+"$root/gradlew" -q -p "$root" -PcliOnly :cli:installDist || exit 1
+exec "$root/cli/build/install/whispervi/bin/whispervi" "$@"

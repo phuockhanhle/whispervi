@@ -1,0 +1,33 @@
+name: Export models
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/export_translator.py, tools/check_*.txt, .github/workflows/models.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==4.46.3 sentencepiece sacremoses onnx==1.17.0 onnxruntime==1.20.1 "numpy<2.3"
+      - run: |
+          python tools/export_translator.py Helsinki-NLP/opus-mt-en-vi models/en-vi --check tools/check_en.txt
+          python tools/export_translator.py Helsinki-NLP/opus-mt-fr-vi models/fr-vi --check tools/check_fr.txt
+          python tools/export_translator.py facebook/nllb-200-distilled-600M models/nllb-fr --source fra_Latn --check tools/check_fr.txt
+          du -ah models
+      - run: PARITY_DIR=$PWD/models ./gradlew -PcliOnly :core:test --tests '*ParityTest' -i
