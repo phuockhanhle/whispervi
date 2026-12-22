@@ -13,15 +13,11 @@ class ModelFile(val path: String, val url: String, val size: Long, val sha256: S
 class Models(val dir: File, private val files: List<ModelFile> = bundledList()) {
     val vad get() = File(dir, "vad/silero_vad.onnx")
     val speech get() = File(dir, "parakeet")
-    fun translator(language: Language): File = File(dir, "${language.code}-vi")
+    val translator get() = File(dir, TRANSLATOR)
 
-    /** Files needed for these languages that are not here yet. */
-    fun missing(languages: Collection<Language>): List<ModelFile> {
-        val folders = languages.map { "${it.code}-vi/" }
-        return files.filter { f ->
-            val translator = f.path.substringBefore('/').endsWith("-vi")
-            (!translator || folders.any { f.path.startsWith(it) }) && File(dir, f.path).length() != f.size
-        }
+    /** Files that are not here yet. */
+    fun missing(translatorOnly: Boolean = false): List<ModelFile> = files.filter { f ->
+        (!translatorOnly || f.path.startsWith("$TRANSLATOR/")) && File(dir, f.path).length() != f.size
     }
 
     /** Resumes interrupted downloads. A file only gets its real name once its checksum matches. */
@@ -77,6 +73,8 @@ class Models(val dir: File, private val files: List<ModelFile> = bundledList()) 
     }
 
     companion object {
+        private const val TRANSLATOR = "nllb"
+
         fun bundledList(): List<ModelFile> =
             Models::class.java.getResourceAsStream("/models.tsv")!!.bufferedReader().readLines()
                 .filter { it.isNotBlank() && !it.startsWith("#") }

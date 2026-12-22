@@ -1,7 +1,6 @@
 package com.phuockhanhle.whispervi
 
 import android.content.Context
-import com.phuockhanhle.whispervi.core.Language
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +15,7 @@ object Downloads {
     val state: StateFlow<DownloadState> = mutableState.asStateFlow()
     @Volatile private var cancelled = false
 
-    fun start(context: Context, languages: List<Language>) {
+    fun start(context: Context) {
         if (mutableState.value.running) return
         cancelled = false
         mutableState.value = DownloadState(running = true)
@@ -24,7 +23,7 @@ object Downloads {
         thread(name = "download") {
             mutableState.value = try {
                 var shown = -1L
-                models.download(models.missing(languages), { cancelled }) { done, total ->
+                models.download(models.missing(), { cancelled }) { done, total ->
                     if (done / 1_000_000 != shown) {
                         shown = done / 1_000_000
                         mutableState.value = DownloadState(true, done, total)

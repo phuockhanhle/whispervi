@@ -1,15 +1,21 @@
-name: Export models
+name: Publish models
 
+# Converts the translator, tests it, and publishes every model file the app downloads.
 on:
   workflow_dispatch:
   push:
     paths: [tools/export_translator.py, tools/check_*.txt, .github/workflows/models.yml]
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
+
+env:
+  TAG: models-v1
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  export:
+  publish:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -24,10 +30,61 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: |
           pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.46.3 sentencepiece sacremoses onnx==1.17.0 onnxruntime==1.20.1 "numpy<2.3"
-      - run: |
-          python tools/export_translator.py Helsinki-NLP/opus-mt-en-vi models/en-vi --check tools/check_en.txt
-          python tools/export_translator.py Helsinki-NLP/opus-mt-fr-vi models/fr-vi --check tools/check_fr.txt
-          python tools/export_translator.py facebook/nllb-200-distilled-600M models/nllb-fr --source fra_Latn --check tools/check_fr.txt
-          du -ah models
-      - run: PARITY_DIR=$PWD/models ./gradlew -PcliOnly :core:test --tests '*ParityTest' -i
+          pip install transformers==4.46.3 sentencepiece sacrebleu onnx==1.17.0 onnxruntime==1.20.1 "numpy<2.3"
+      - name: Export and compare with the original
+        run: |
+          for l in en:eng_Latn fr:fra_Latn; do
+            python tools/export_translator.py facebook/nllb-200-distilled-600M parity/${l%%:*} --source ${l##*:} --check tools/check_${l%%:*}.txt
+            echo ${l%%:*} > parity/${l%%:*}/language.txt
+          done
+          PARITY_DIR=$PWD/parity ./gradlew -PcliOnly :core:test --tests '*ParityTest' -i
+      - name: Collect files
+        run: |
+          mkdir -p store/{vad,parakeet,nllb} assets
+          base=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
+          curl -sSfL $base/silero_vad.onnx -o store/vad/silero_vad.onnx
+          curl -sSfL $base/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj
+          mv sherpa-onnx-nemo-*/{encoder,decoder,joiner}.int8.onnx sherpa-onnx-nemo-*/tokens.txt store/parakeet/
+          mv sherpa-onnx-nemo-*/test_wavs .
+          mv parity/en/{encoder.int8.onnx,decoder.int8.onnx,vocab.tsv,config.json} store/nllb/
+          printf '# path\turl\tbytes\tsha256\n' > models.tsv
+          (cd store && find . -type f | sort) | while read -r f; do
+            f=${f#./}; name=${f//\//-}
+            ln "store/$f" "assets/$name"
+            printf '%s\t%s\t%s\t%s\n' "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" "$(stat -c %s "store/$f")" "$(sha256sum "store/$f" | cut -d' ' -f1)" >> models.tsv
+          done
+          echo MANIFEST-BEGIN; cat models.tsv; echo MANIFEST-END
+          cp models.tsv core/src/main/resources/models.tsv
+      - name: Try the CLI
+        run: |
+          for l in en fr; do
+            ./whispervi test_wavs/$l.wav --lang $l --models store
+            /usr/bin/time -v ./whispervi test_wavs/$l.wav --lang $l --models store --realtime 2>&1 | grep -E 'Latency|Maximum resident|Recognition|Error'
+          done
+      - name: Score the shipped translator
+        run: |
+          run=$(gh run list -w "Compare models" -s success -L 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" -n comparison
+          python - <<'P'
+          import json, subprocess, sacrebleu, time
+          data = json.load(open("comparison.json"))
+          for lang, d in data.items():
+              open("in.txt", "w").write("\n".join(i["asr"] for i in d["items"]))
+              t = time.time()
+              out = subprocess.run(["./whispervi", "--lines", "in.txt", "--lang", lang, "--models", "store"], capture_output=True, text=True, check=True).stdout.splitlines()
+              refs = [[i["reference"] for i in d["items"]]]
+              print("SHIPPED", lang, len(out), "chrF", sacrebleu.corpus_chrf(out, refs).score, "BLEU", sacrebleu.corpus_bleu(out, refs, lowercase=True).score, "s/sentence", (time.time() - t) / len(out))
+          P
+      - name: Publish
+        run: |
+          cat > notes.md <<'N'
+          Model files downloaded by WhisperVi. You do not need to download these yourself.
+
+          | Folder | Model | Licence |
+          |---|---|---|
+          | parakeet | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), INT8 by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | CC-BY-4.0 |
+          | nllb | [Meta NLLB-200 distilled 600M](https://huggingface.co/facebook/nllb-200-distilled-600M), converted to INT8 ONNX by this project | **CC-BY-NC-4.0, non-commercial use only** |
+          | vad | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
+          N
+          gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --title "Models v1" --notes-file notes.md --target $GITHUB_SHA
+          gh release upload $TAG assets/* models.tsv --clobber

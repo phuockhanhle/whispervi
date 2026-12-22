@@ -15,7 +15,7 @@ class TranslatorParityTest {
         val root = System.getenv("PARITY_DIR")
         assumeTrue(root != null)
         for (dir in File(root!!).listFiles()!!.filter { File(it, "check.tsv").exists() }) {
-            OnnxTranslator(dir).use { translator ->
+            OnnxTranslator(dir, Language.fromCode(File(dir, "language.txt").readText().trim())!!).use { translator ->
                 val rows = File(dir, "check.tsv").readLines().map { it.split('\t') }
                 val tokens = rows.count { translator.encode(it[0]).joinToString(" ") == it[1] }
                 rows.filter { translator.encode(it[0]).joinToString(" ") != it[1] }.take(3).forEach {

@@ -15,7 +15,7 @@ fun sessions(context: Context) = SessionStore(File(context.filesDir, "sessions")
 fun loadEngines(models: Models, language: Language): Pipeline.Engines {
     val detector = SileroDetector(models.vad)
     val transcriber = ParakeetTranscriber(models.speech)
-    return Pipeline.Engines(detector, transcriber, OnnxTranslator(models.translator(language)))
+    return Pipeline.Engines(detector, transcriber, OnnxTranslator(models.translator, language))
 }
 
 class Settings(context: Context) {

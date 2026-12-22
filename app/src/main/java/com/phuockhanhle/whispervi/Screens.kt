@@ -38,9 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -119,7 +117,7 @@ private fun ColumnScope.LiveScreen(
     val settings = remember { Settings(context) }
     var language by remember { mutableStateOf(settings.language) }
     var keepAudio by remember { mutableStateOf(settings.keepAudio) }
-    val missing = remember(language, download.running) { models(context).missing(listOf(language)) }
+    val missing = remember(download.running) { models(context).missing() }
     var details by rememberSaveable { mutableStateOf(false) }
 
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -139,7 +137,7 @@ private fun ColumnScope.LiveScreen(
     }
 
     if (missing.isNotEmpty() && !state.active) {
-        Setup(download, missing.sumOf { it.size }, language)
+        Setup(download, missing.sumOf { it.size })
         return
     }
 
@@ -186,7 +184,7 @@ private fun ColumnScope.LiveScreen(
 }
 
 @Composable
-private fun Setup(download: DownloadState, bytes: Long, language: Language) {
+private fun Setup(download: DownloadState, bytes: Long) {
     val context = LocalContext.current
     val view = LocalView.current
     if (download.running) {
@@ -196,7 +194,7 @@ private fun Setup(download: DownloadState, bytes: Long, language: Language) {
         }
     }
     Column(Modifier.padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Download the ${language.label} models", style = MaterialTheme.typography.titleLarge)
+        Text("Download the models", style = MaterialTheme.typography.titleLarge)
         Text("${bytes / 1_000_000} MB, once. After that, WhisperVi works without internet, and your voice and text stay on this phone. Wi-Fi is best.")
         download.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (download.running) {
@@ -207,7 +205,7 @@ private fun Setup(download: DownloadState, bytes: Long, language: Language) {
             Text("${download.done / 1_000_000} of ${download.total / 1_000_000} MB. Keep the app open.")
             TextButton(onClick = Downloads::pause) { Text("Pause") }
         } else {
-            Button(onClick = { Downloads.start(context, listOf(language)) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Button(onClick = { Downloads.start(context) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text("Download")
             }
         }
@@ -281,8 +279,9 @@ private fun date(session: Session): String =
 private fun HistoryScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
-    val all by produceState<List<Session>?>(null) {
-        value = withContext(Dispatchers.IO) { sessions(context).list() }
+    var all by remember { mutableStateOf<List<Session>?>(null) }
+    LaunchedEffect(Unit) {
+        all = withContext(Dispatchers.IO) { sessions(context).list() }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onBack) { Text("Back") }
@@ -324,10 +323,9 @@ private fun SessionScreen(
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val state by RecordingService.state.collectAsStateWithLifecycle()
-    var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(state.active) { reload++ }
-    val session by produceState<Session?>(null, id, reload) {
-        value = withContext(Dispatchers.IO) { sessions(context).read(id) }
+    var session by remember { mutableStateOf<Session?>(null) }
+    LaunchedEffect(id, state.active) {
+        session = withContext(Dispatchers.IO) { sessions(context).read(id) }
     }
     TextButton(onClick = onBack) { Text("Back") }
     val s = session ?: return

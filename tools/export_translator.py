@@ -119,7 +119,7 @@ def export_graphs(model, out):
     return {"layers": n, "heads": a.num_heads, "headDim": a.head_dim}
 
 
-def export_vocab(name, tok, model, out, source):
+def export_vocab(name, tok, model, out):
     """vocab.tsv: id <tab> score <tab> piece, in id order. Scores drive segmentation."""
     import sentencepiece as spm
     from huggingface_hub import hf_hub_download
@@ -135,13 +135,16 @@ def export_vocab(name, tok, model, out, source):
             piece = "" if piece is None else piece
             f.write(f"{i}\t{scores.get(piece, '')}\t{piece}\n")
     if marian:
+        sources = {}
         prefix = [tok.get_vocab()[">>vie<<"]] if ">>vie<<" in tok.get_vocab() else []
         start = [model.config.decoder_start_token_id]
     else:
-        prefix = [tok.convert_tokens_to_ids(source)]
+        prefix = []
+        sources = {k: tok.convert_tokens_to_ids(v) for k, v in {"en": "eng_Latn", "fr": "fra_Latn"}.items()}
         start = [model.config.decoder_start_token_id, tok.convert_tokens_to_ids("vie_Latn")]
     return {"algorithm": "unigram" if marian else "bpe", "unk": tok.unk_token_id, "eos": tok.eos_token_id,
-            "pad": tok.pad_token_id, "prefix": prefix, "start": start}
+            "pad": tok.pad_token_id, "prefix": prefix, "start": start,
+            **{f"source_{k}": v for k, v in sources.items()}}
 
 
 def write_check(tok, model, out, texts):
@@ -161,13 +164,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("model")
     p.add_argument("out", type=Path)
-    p.add_argument("--source", help="NLLB source language code, such as fra_Latn")
+    p.add_argument("--source", help="NLLB language of the --check sentences, such as fra_Latn")
     p.add_argument("--check", type=Path, help="Text file, one sentence per line")
     a = p.parse_args()
     tok = AutoTokenizer.from_pretrained(a.model, **({"src_lang": a.source} if a.source else {}))
     model = AutoModelForSeq2SeqLM.from_pretrained(a.model)
     config = export_graphs(model, a.out)
-    config.update(export_vocab(a.model, tok, model, a.out, a.source))
+    config.update(export_vocab(a.model, tok, model, a.out))
     (a.out / "config.json").write_text(json.dumps(config))
     if a.check:
         write_check(tok, model, a.out, [t for t in a.check.read_text("utf-8").splitlines() if t.strip()])

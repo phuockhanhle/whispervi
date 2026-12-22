@@ -22,6 +22,7 @@ Transcribes a recording and translates it into Vietnamese on this computer.
 
   --lang en|fr    Language spoken in the file (required)
   --text TEXT     Translate this text and skip speech recognition
+  --lines FILE    Translate each line of a text file
   --out FILE      Also save the result as text
   --realtime      Play the file at normal speed, to measure live latency
   --models DIR    Model folder (default: ~/.cache/whispervi)
@@ -29,13 +30,13 @@ Transcribes a recording and translates it into Vietnamese on this computer.
 The first run downloads the models. Later runs work offline."""
 
 private class Options(
-    val file: File?, val text: String?, val language: Language,
+    val file: File?, val text: List<String>?, val language: Language,
     val out: File?, val realtime: Boolean, val models: File,
 )
 
 private fun parse(args: Array<String>): Options {
     var file: File? = null
-    var text: String? = null
+    var text: List<String>? = null
     var language: Language? = null
     var out: File? = null
     var realtime = false
@@ -45,7 +46,8 @@ private fun parse(args: Array<String>): Options {
     while (rest.isNotEmpty()) {
         when (val arg = rest.removeAt(0)) {
             "--lang" -> language = value(arg).let { Language.fromCode(it) ?: throw UsageError("Unknown language: $it") }
-            "--text" -> text = value(arg)
+            "--text" -> text = listOf(value(arg))
+            "--lines" -> text = File(value(arg)).also { if (!it.isFile) throw UsageError("File not found: $it") }.readLines()
             "--out" -> out = File(value(arg))
             "--models" -> models = File(value(arg))
             "--realtime" -> realtime = true
@@ -84,8 +86,7 @@ fun main(args: Array<String>) {
 
 private fun run(options: Options): Int {
     val models = Models(options.models)
-    val missing = models.missing(listOf(options.language))
-        .filter { options.text == null || it.path.substringBefore('/').endsWith("-vi") }
+    val missing = models.missing(translatorOnly = options.text != null)
     if (missing.isNotEmpty()) {
         System.err.println("Downloading models to ${options.models}")
         var shown = -1L
@@ -99,7 +100,9 @@ private fun run(options: Options): Int {
         System.err.println()
     }
     if (options.text != null) {
-        OnnxTranslator(models.translator(options.language)).use { println(it.translate(options.text)) }
+        OnnxTranslator(models.translator, options.language).use { t ->
+            options.text.forEach { println(t.translate(it)) }
+        }
         return 0
     }
     return transcribe(options.file!!, options, models)
@@ -118,7 +121,7 @@ private fun transcribe(file: File, options: Options, models: Models): Int {
             try {
                 Pipeline.Engines(
                     SileroDetector(models.vad), ParakeetTranscriber(models.speech),
-                    OnnxTranslator(models.translator(options.language)),
+                    OnnxTranslator(models.translator, options.language),
                 )
             } finally {
                 ready.countDown()

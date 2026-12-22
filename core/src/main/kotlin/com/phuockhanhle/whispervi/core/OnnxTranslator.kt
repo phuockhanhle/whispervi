@@ -10,10 +10,12 @@ import java.nio.LongBuffer
 /** Beam search over the two graphs written by tools/export_translator.py. */
 class OnnxTranslator(
     dir: File,
+    language: Language,
     threads: Int = Tuning.TRANSLATION_THREADS,
     private val beams: Int = Tuning.BEAMS,
 ) : Translator {
     private val config = TranslatorConfig.parse(File(dir, "config.json").readText())
+    private val prefix = config.sources[language]?.let { listOf(it) } ?: config.prefix
     private val tokenizer = Tokenizer(File(dir, "vocab.tsv"), config.algorithm, config.unk)
     private val env = OrtEnvironment.getEnvironment()
     private val encoder: OrtSession
@@ -34,11 +36,11 @@ class OnnxTranslator(
     override fun translate(text: String): String =
         splitSentences(text).joinToString(" ") { sentence(it) }.trim()
 
-    fun encode(text: String): List<Int> = config.prefix + tokenizer.encode(text) + config.eos
+    fun encode(text: String): List<Int> = prefix + tokenizer.encode(text) + config.eos
 
     private fun sentence(text: String): String {
         val source = encode(text).let { if (it.size <= MAX_SOURCE) it else it.take(MAX_SOURCE - 1) + config.eos }
-        if (source.size <= config.prefix.size + 1) return ""
+        if (source.size <= prefix.size + 1) return ""
         longs(source.map { it.toLong() }, 1, source.size.toLong()).use { input ->
             encoder.run(mapOf("input_ids" to input)).use { cross ->
                 val fixed = names.associate { "cross_$it" to cross.get("cross_$it").get() as OnnxTensor }
@@ -155,18 +157,21 @@ class OnnxTranslator(
 class TranslatorConfig(
     val layers: Int, val heads: Int, val headDim: Int, val algorithm: Tokenizer.Algorithm,
     val unk: Int, val eos: Int, val pad: Int, val prefix: List<Int>, val start: List<Int>,
+    /** Multilingual models need to be told the source language. */
+    val sources: Map<Language, Int>,
 ) {
     companion object {
         /** The file is flat and written by our own exporter, so a JSON library is not needed. */
         fun parse(json: String): TranslatorConfig {
-            fun raw(key: String) = Regex("\"$key\"\\s*:\\s*(\\[[^]]*]|\"[^\"]*\"|-?\\d+)").find(json)
-                ?.groupValues?.get(1) ?: error("Translator config has no $key")
+            fun find(key: String) = Regex("\"$key\"\\s*:\\s*(\\[[^]]*]|\"[^\"]*\"|-?\\d+)").find(json)?.groupValues?.get(1)
+            fun raw(key: String) = find(key) ?: error("Translator config has no $key")
             fun int(key: String) = raw(key).toInt()
             fun list(key: String) = Regex("\\d+").findAll(raw(key)).map { it.value.toInt() }.toList()
             return TranslatorConfig(
                 int("layers"), int("heads"), int("headDim"),
                 if (raw("algorithm") == "\"bpe\"") Tokenizer.Algorithm.BPE else Tokenizer.Algorithm.UNIGRAM,
                 int("unk"), int("eos"), int("pad"), list("prefix"), list("start"),
+                Language.entries.mapNotNull { l -> find("source_${l.code}")?.let { l to it.toInt() } }.toMap(),
             )
         }
     }
