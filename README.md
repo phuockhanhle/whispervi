@@ -1,68 +1,85 @@
 # WhisperVi
 
-An Android app that will listen to English or French, show the transcript, and translate it into Vietnamese, entirely on the phone. Target device: Samsung Galaxy S25.
+Listens to English or French, shows the transcript, and translates it into Vietnamese. Everything runs **on the phone, offline**, even with the screen locked.
 
-**Status: step 1 of 7.** The app records in the background and measures whether any audio is lost. It does not transcribe or translate yet.
+> **Status:** version 0.2 is feature-complete and passes automated tests on an Android emulator. It has not been measured on its target phone, the Galaxy S25, yet.
 
-## Why
+## Features
 
-Live translation usually sends your voice to a server. WhisperVi aims to work in airplane mode, with the screen locked, using under 2 GB of RAM. The current version has no internet permission and saves no audio.
+- Live transcript and Vietnamese translation, with provisional text while you speak
+- Keeps recording when the screen is locked or another app is open
+- Saves text line by line, so a crash loses at most one sentence
+- Optional audio recording, off by default
+- Searchable history, sharing, and text or WAV export
+- Works in airplane mode after one 1.2 GB download
 
-## Planned pipeline
+## How it works
 
 ```mermaid
 flowchart LR
-    A[Microphone<br/>16 kHz mono] --> B[Silero VAD]
-    B --> C[Parakeet TDT v3]
+    A[Microphone<br/>16 kHz mono] --> B[Silero VAD<br/>finds speech]
+    B --> C[Parakeet TDT v3<br/>INT8]
     C --> D[Transcript]
-    C --> E[Translation model]
+    C --> E[NLLB-200 600M<br/>INT8]
     E --> F[Vietnamese]
 ```
 
-Only the microphone stage exists today.
+- **Recognition and translation run on separate threads**, so a slow translation never delays the transcript.
+- **The audio queue is limited to one minute.** If the phone falls behind, the app says how much was skipped instead of filling the memory.
+- **The translator is trimmed for this job.** Its decoder only scores word pieces used in Vietnamese, about a tenth of the original 256,000. In testing this cost under one chrF point.
 
-## Roadmap
-
-- [ ] 1. Background recording: code written, S25 test pending
-- [ ] 2. Offline speech recognition
-- [ ] 3. Translation model comparison
-- [ ] 4. Full pipeline: under 2 GB RAM, p95 latency under 3 s
-- [ ] 5. Bilingual screen, history and export
-- [ ] 6. One-hour endurance, heat and battery tests
-- [ ] 7. Public release
+Parakeet had a word error rate of 5.7% in English and 6.1% in French. See the [full comparison](docs/benchmarks.md), including why MarianMT and Hy-MT3 were not chosen.
 
 ## Install
 
-1. Open the latest successful run in the **Actions** tab and download `whispervi-debug-apk`.
-2. Unzip it, copy the APK to your phone and open it.
+Download the APK from [Releases](https://github.com/phuockhanhle/whispervi/releases) on an Android 11+ phone and open it. Start the model download on Wi-Fi.
 
-Or open the project in Android Studio and press Run. Android 11 or later is required.
+## Try it on your computer
 
-Each Actions build is signed with a different debug key, so uninstall the old version before installing a new one.
+The CLI runs the same pipeline as the app. It needs Java 17+, and [ffmpeg](https://ffmpeg.org) for anything other than 16 kHz mono WAV.
 
-## Background recording test
+```sh
+git clone https://github.com/phuockhanhle/whispervi && cd whispervi
+./whispervi samples/jfk.en.wav --lang en
+./whispervi talk.mp3 --lang fr
+./whispervi --text "Good morning, everyone." --lang en
+```
 
-1. Press **Start**, open another app, then lock the screen for 30 minutes.
-2. Reopen WhisperVi and read **Recording check**.
+```
+[0:00:00] Ne vous demandez pas ce que votre pays peut faire pour vous. Demandez-vous plutôt ce que vous pouvez faire pour lui.
+          Bạn đừng tự hỏi đất nước của bạn có thể làm gì cho bạn. Thay vào đó, hãy tự hỏi mình có thể làm gì cho anh ta.
+```
 
-| Result | Pass |
+| Option | Effect |
 |---|---|
-| Captured | 99% or more |
-| Time muted | 0:00:00 |
-| Mic restarts | 0 |
+| `--out result.txt` | Also save the result |
+| `--realtime` | Play the file at normal speed and report the delay |
+| `--lines file.txt` | Translate each line of a text file |
 
-If it fails, set the app's battery use to **Unrestricted** in Android settings and repeat. Record both results.
+On Windows, use `whispervi.bat`. No computer? Add a recording to [`samples/`](samples) and GitHub runs it for you.
 
-### Known limits
+## Known limits
 
 - Recording must be started with the app open. Android does not allow starting the microphone from the background.
 - During a call, or when another app takes the microphone, Android may send silence. The app shows this as muted.
+- Each sentence is translated alone, so pronouns can be wrong. In the example above, "lui" means the country, but became "anh ta" (him).
+- Samsung may stop long recordings. If so, set the app's battery use to **Unrestricted**.
 
 ## Code
 
-| File | Role |
+| Folder | Contents |
 |---|---|
-| `RecordingService.kt` | Foreground service, notification, wake lock |
-| `MicCapture.kt` | Microphone thread, recovery, mute detection |
-| `CaptureStats.kt` | Level and lost-audio measurement, unit tested |
-| `MainActivity.kt` | Permissions and screen |
+| `core` | Pipeline, tokenizer, beam search, storage and downloads. Plain Kotlin, shared by both apps |
+| `app` | Android app |
+| `cli` | Command-line tool |
+| `tools` | Model conversion and comparison, in Python |
+
+## Models and licences
+
+| Model | Licence |
+|---|---|
+| [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC-BY-4.0 |
+| [Meta NLLB-200 distilled 600M](https://huggingface.co/facebook/nllb-200-distilled-600M) | CC-BY-NC-4.0, **non-commercial only** |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
+
+Speech models run on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and translation on [ONNX Runtime](https://onnxruntime.ai).
