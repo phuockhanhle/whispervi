@@ -128,10 +128,10 @@ def export_vocab(name, tok, model, out, source):
     sp = spm.SentencePieceProcessor(model_file=hf_hub_download(name, "source.spm" if marian else "sentencepiece.bpe.model"))
     scores = {sp.id_to_piece(i): sp.get_score(i) for i in range(sp.get_piece_size())
               if not sp.is_control(i) and not sp.is_unknown(i)}
-    size = model.config.vocab_size
+    size, known = model.config.vocab_size, len(tok)  # len(tok) is slow, so ask once
     with open(out / "vocab.tsv", "w", encoding="utf-8", newline="\n") as f:
         for i in range(size):
-            piece = tok.convert_ids_to_tokens(i) if i < len(tok) else None
+            piece = tok.convert_ids_to_tokens(i) if i < known else None
             piece = "" if piece is None else piece
             f.write(f"{i}\t{scores.get(piece, '')}\t{piece}\n")
     if marian:
