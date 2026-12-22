@@ -55,6 +55,7 @@ jobs:
           done
           echo MANIFEST-BEGIN; cat models.tsv; echo MANIFEST-END
           cp models.tsv core/src/main/resources/models.tsv
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg time
       - name: Try the CLI
         run: |
           for l in en fr; do
